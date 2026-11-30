@@ -1,10 +1,13 @@
-"""台账本机持久队列：先提交 SQLite，再异步写飞书；不保存凭据。"""
+"""台账本机持久存储，包含同步队列及任务合入登记。"""
 import json
 import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+
+
+MERGE_LABELS = ('master', 'release', 'dev')
 
 
 def stamp():
@@ -18,13 +21,14 @@ class TrackerOutbox:
         self.path = directory / 'tracker-outbox.sqlite'
         with self.connect() as db:
             db.execute('PRAGMA journal_mode=WAL')
+            db.execute('BEGIN IMMEDIATE')
             db.execute('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+            self._prepare_merge_labels(db)
             db.execute('''CREATE TABLE IF NOT EXISTS jobs (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
                 target TEXT NOT NULL, payload TEXT NOT NULL, state TEXT NOT NULL,
                 error TEXT, status INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL, updated_at TEXT NOT NULL)''')
-            db.execute('BEGIN IMMEDIATE')
             if 'applied_record_id' not in {row['name'] for row in db.execute('PRAGMA table_info(jobs)')}:
                 db.execute('ALTER TABLE jobs ADD COLUMN applied_record_id TEXT')
             db.execute('''CREATE TABLE IF NOT EXISTS staged_images (
@@ -56,6 +60,41 @@ class TrackerOutbox:
     def cache(self, value):
         with self.connect() as db:
             db.execute("INSERT OR REPLACE INTO cache VALUES ('snapshot',?)", (json.dumps(value, ensure_ascii=False),))
+
+    @staticmethod
+    def _prepare_merge_labels(db):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='merge_labels'").fetchone():
+            return
+        db.execute('''CREATE TABLE merge_labels (
+            table_key TEXT NOT NULL, record_id TEXT NOT NULL, label TEXT NOT NULL,
+            PRIMARY KEY(table_key, record_id, label))''')
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='merge_targets'").fetchone():
+            # 只在建表时归并一次，保留原始登记，避免下次启动时恢复用户已移除的标签。
+            db.execute('''INSERT INTO merge_labels (table_key, record_id, label)
+                SELECT DISTINCT table_key, record_id, label FROM (
+                    SELECT table_key, record_id, CASE
+                        WHEN branch IN ('master', 'main') THEN 'master'
+                        WHEN branch = 'release' OR branch GLOB 'release/*' THEN 'release'
+                        WHEN branch IN ('dev', 'develop') OR branch GLOB 'dev/*'
+                             OR branch GLOB 'develop/*' THEN 'dev'
+                    END AS label FROM merge_targets
+                ) WHERE label IS NOT NULL''')
+
+    def merge_labels(self):
+        grouped = {}
+        with self.connect() as db:
+            for row in db.execute('SELECT table_key, record_id, label FROM merge_labels'):
+                grouped.setdefault((row['table_key'], row['record_id']), set()).add(row['label'])
+        return {key: [label for label in MERGE_LABELS if label in labels] for key, labels in grouped.items()}
+
+    def set_merge_label(self, table_key, record_id, label, selected):
+        with self.connect() as db:
+            if selected:
+                db.execute('''INSERT INTO merge_labels (table_key, record_id, label) VALUES (?, ?, ?)
+                              ON CONFLICT(table_key, record_id, label) DO NOTHING''', (table_key, record_id, label))
+            else:
+                db.execute('DELETE FROM merge_labels WHERE table_key=? AND record_id=? AND label=?',
+                           (table_key, record_id, label))
 
     @staticmethod
     def decode(row):

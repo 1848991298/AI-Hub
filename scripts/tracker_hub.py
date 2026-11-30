@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """问题与任务台账：飞书多维表格是主数据，Hub 服务存活期间轮询并写回。"""
 import base64
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -15,7 +16,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from tracker_config import load_settings
-from tracker_outbox import TrackerOutbox
+from tracker_outbox import MERGE_LABELS, TrackerOutbox
 
 BASE_TOKEN, BASE_URL, TABLES, CONFIG_ERROR = load_settings(
     Path(os.environ.get('AI_HUB_ROOT') or Path(__file__).resolve().parent.parent)
@@ -40,6 +41,10 @@ TRACKER_SCOPES = 'base:record:read base:record:create base:record:update base:re
 
 def canonical_status(value):
     return STATUS_ALIASES.get(value, value) if isinstance(value, str) else value
+
+
+def merge_table_key(kind):
+    return hashlib.sha256(f'{BASE_TOKEN}:{TABLES[kind]["id"]}:{kind}'.encode()).hexdigest()
 
 
 class TrackerError(Exception):
@@ -440,6 +445,13 @@ class TrackerService:
                           'state': job['state'], 'error': job['error'], 'status': job['status'],
                           'draft': draft, 'patch': body.get('patch'), 'cloud_record': current,
                           'pending_images': job['pending_images'], 'text_synced': bool(job['applied_record_id'])})
+        merge_labels = self.outbox.merge_labels()
+        for kind, row_list in rows.items():
+            table_key = merge_table_key(kind)
+            for row in row_list:
+                labels = merge_labels.get((table_key, row['id']))
+                if labels:
+                    row['merge_labels'] = labels
         value.update(issues=rows['issue'], tasks=rows['task'], sync={
             'pending': sum(job['state'] in ('pending', 'writing') for job in jobs),
             'failed': sum(job['state'] in ('failed', 'uncertain') for job in jobs), 'jobs': shown})
@@ -830,6 +842,21 @@ class TrackerService:
         with self._write_lock:
             return self._update(body)
 
+    def save_merge_label(self, body):
+        kind = self._kind(body)
+        if set(body) != {'kind', 'record_id', 'label', 'selected'}:
+            raise TrackerError('合入标签请求格式无效。')
+        record_id, label, selected = body['record_id'], body['label'], body['selected']
+        if not isinstance(record_id, str) or not RECORD_ID.fullmatch(record_id):
+            raise TrackerError('请选择已读到的台账记录。')
+        if label not in MERGE_LABELS or not isinstance(selected, bool):
+            raise TrackerError('请选择 master、release 或 dev 标签。')
+        with self.lock:
+            if not any(row['id'] == record_id for row in self.rows[kind]):
+                raise TrackerError('这条台账记录已不可用，请刷新后重试。', 404)
+            self.outbox.set_merge_label(merge_table_key(kind), record_id, label, selected)
+        return {'snapshot': self.snapshot()}
+
     def _delete_request(self, body, kind):
         record_id, baseline = body.get('record_id'), body.get('base')
         if not isinstance(record_id, str) or not RECORD_ID.fullmatch(record_id):
@@ -1085,7 +1112,7 @@ def handle_tracker(handler, service, post=False):
             service.stage_image(handler.headers.get('X-Image-Id'), handler.headers.get('X-Image-Name'), data)
             handler.send_json({'staged': True}, 201)
             return
-        if action not in ('refresh', 'auth-start', 'create', 'update', 'enqueue', 'queue-control'):
+        if action not in ('refresh', 'auth-start', 'create', 'update', 'enqueue', 'queue-control', 'merge-label'):
             raise TrackerError('台账接口不存在。', 404)
         length = int(handler.headers.get('Content-Length', '0'))
         if not 0 <= length <= 1024 * 1024:
@@ -1106,6 +1133,8 @@ def handle_tracker(handler, service, post=False):
             handler.send_json(service.enqueue(body), 202)
         elif action == 'queue-control':
             handler.send_json(service.queue_control(body))
+        elif action == 'merge-label':
+            handler.send_json(service.save_merge_label(body))
         else:
             result = service.create(body) if action == 'create' else service.update(body)
             handler.send_json(result)

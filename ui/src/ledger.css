@@ -344,6 +344,22 @@
 .ledger-status-menu>button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;padding:3px 7px;border-radius:6px;color:var(--accent);text-align:left}
 .ledger-status-menu>button:hover,.ledger-status-menu>button:focus-visible{background:var(--surface-subtle)}
 .ledger-status-menu>button:focus-visible{outline-offset:-2px}
+.ledger-row-status{display:flex;align-items:center;gap:4px 6px;flex-wrap:wrap;min-width:0}
+.ledger-row-status>.ledger-inline-control,.ledger-card-tags>.ledger-inline-control{max-width:100%;min-width:0}
+.ledger-merge-badge{display:inline-flex;align-items:center;gap:4px;max-width:100%;min-height:22px;padding:0 6px;border:1px solid var(--border);border-radius:999px;background:var(--surface-subtle);color:var(--text-secondary);font:inherit;font-size:11px;font-weight:550}
+.ledger-merge-badge:hover,.ledger-merge-badge:focus-visible,.ledger-merge-badge[aria-expanded=true]{border-color:var(--accent);color:var(--accent)}
+.ledger-merge-badge>svg{flex:none}
+.ledger-merge-badge>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ledger-merge-menu{padding:4px;border-radius:9px}
+.ledger-merge-options{display:grid;gap:6px;padding:6px 4px 4px}
+.ledger-status-menu>.ledger-merge-options{margin-top:4px;border-top:1px solid var(--border)}
+.ledger-merge-options>span{padding-inline:2px;color:var(--text-muted);font-size:11px;font-weight:550}
+.ledger-merge-chips{display:grid;grid-template-columns:1fr 1fr .75fr;gap:4px}
+.ledger-merge-chips button{display:inline-flex;align-items:center;justify-content:center;gap:3px;min-height:28px;padding:2px 4px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text-secondary);font:inherit;font-size:12px}
+.ledger-merge-chips button:hover{background:var(--surface-hover)}
+.ledger-merge-chips button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:600}
+.ledger-merge-chips button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.ledger-merge-options>p{margin:0;color:var(--danger);font-size:12px}
 .ledger td.ledger-due-cell{padding-inline:10px 5px}
 .ledger-due-cell-content{display:flex;align-items:center;gap:3px}
 .ledger-due-cell-content .ledger-inline-control{min-width:0}

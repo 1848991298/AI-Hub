@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """台账同步的内存验证：不调用飞书，不改两条真实模拟记录。"""
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -8,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import patch
 from pathlib import Path
-from tracker_hub import AUTH_REQUIRED, EDITABLE, TABLES, TrackerError, TrackerService, LarkClient, normalize
+from tracker_hub import AUTH_REQUIRED, EDITABLE, TABLES, TrackerError, TrackerService, LarkClient, merge_table_key, normalize
 
 
 class MemoryClient:
@@ -80,6 +81,69 @@ class TrackerTests(unittest.TestCase):
             'kind': 'issue', 'record_id': row['id'], 'confirmed': True,
             'base': {**{key: row.get(key) for key in EDITABLE}, 'attachment_tokens': []},
         }
+
+    def test_merge_labels_are_independent_of_git_status_and_sync(self):
+        issue = sample('recSameId')
+        task = {**issue, 'kind': 'task', 'status': '已完成', 'archived': True}
+        self.client.rows = {'issue': [issue], 'task': [task]}
+        self.service.refresh()
+        body = {'kind': 'issue', 'record_id': issue['id'], 'selected': True}
+        with patch('project_hub.git', side_effect=AssertionError('标签不依赖 Git 引用')), \
+             patch.object(self.client, 'list_kind', side_effect=AssertionError('登记只写本机')):
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda label: self.service.save_merge_label({**body, 'label': label}),
+                              ['dev', 'release', 'master', 'release']))
+            self.service.save_merge_label({**body, 'kind': 'task', 'label': 'release'})
+        data = self.service.refresh()
+        self.assertEqual(data['issues'][0]['merge_labels'], ['master', 'release', 'dev'])
+        self.assertEqual(data['issues'][0]['status'], '未启动')
+        self.assertEqual(data['tasks'][0]['merge_labels'], ['release'])
+        self.assertTrue(data['tasks'][0]['archived'])
+        self.assertEqual(data['sync']['pending'], 0)
+        self.assertEqual(self.client.updates, [])
+        restarted = TrackerService(self.client, Path(self.tmp.name), queue_autostart=False)
+        self.assertEqual(restarted.snapshot()['issues'][0]['merge_labels'], ['master', 'release', 'dev'])
+        with patch('tracker_hub.BASE_TOKEN', 'anotherBase'):
+            self.assertNotIn('merge_labels', restarted.snapshot()['issues'][0])
+        for _ in range(2):
+            result = restarted.save_merge_label({**body, 'label': 'dev', 'selected': False})
+            self.assertEqual(result['snapshot']['issues'][0]['merge_labels'], ['master', 'release'])
+
+    def test_old_branch_targets_become_unique_labels_once(self):
+        root = Path(self.tmp.name) / 'old-hub'
+        directory = root / '.local'
+        directory.mkdir(parents=True)
+        database = directory / 'tracker-outbox.sqlite'
+        key = merge_table_key('issue')
+        record = sample()
+        branches = ['master', 'main', 'release/1.0', 'release/2.0', 'develop', 'dev/integration', 'feature/extra']
+        with sqlite3.connect(database) as db:
+            db.execute('''CREATE TABLE merge_targets (
+                table_key TEXT, record_id TEXT, project_id TEXT, project_name TEXT, ref TEXT, branch TEXT,
+                PRIMARY KEY(table_key, record_id, project_id, ref))''')
+            db.executemany('INSERT INTO merge_targets VALUES (?, ?, ?, ?, ?, ?)',
+                           [(key, record['id'], str(i), '旧工程', 'refs/remotes/origin/' + branch, branch)
+                            for i, branch in enumerate(branches)])
+        self.client.rows['issue'] = [record]
+        upgraded = TrackerService(self.client, root, queue_autostart=False)
+        self.assertEqual(upgraded.refresh()['issues'][0]['merge_labels'], ['master', 'release', 'dev'])
+        upgraded.save_merge_label({'kind': 'issue', 'record_id': record['id'], 'label': 'release', 'selected': False})
+        restarted = TrackerService(self.client, root, queue_autostart=False)
+        self.assertEqual(restarted.snapshot()['issues'][0]['merge_labels'], ['master', 'dev'])
+        with sqlite3.connect(database) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM merge_targets').fetchone()[0], len(branches))
+
+    def test_merge_label_accepts_only_three_tags_and_known_records(self):
+        self.client.rows['issue'] = [sample()]
+        self.service.refresh()
+        body = {'kind': 'issue', 'record_id': 'recFixtureIssue', 'selected': True, 'label': 'master'}
+        for changes, status in [({'label': 'main'}, 400), ({'label': 'release/1.1.2'}, 400),
+                                ({'selected': 'true'}, 400), ({'ref': 'refs/heads/main'}, 400),
+                                ({'record_id': 'recMissing'}, 404)]:
+            with self.subTest(changes=changes), self.assertRaises(TrackerError) as error:
+                self.service.save_merge_label({**body, **changes})
+            self.assertEqual(error.exception.status, status)
+        self.assertNotIn('merge_labels', self.service.snapshot()['issues'][0])
 
     def test_missing_user_authorization_is_distinct_from_network_failure(self):
         def reject(*args, **kwargs):
