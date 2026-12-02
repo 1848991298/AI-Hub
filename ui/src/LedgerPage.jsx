@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardList, Columns3, GitMerge, GripVertical, Filter, ChevronDown, History, SlidersHorizontal, Image as ImageIcon, Plus, Save, Sparkles, Trash2, X } from 'lucide-react';
-import { blankForm, categoryOf, taskCategories, recordTypes, recordScope, draftWithType, canonicalStatus, changedFields, columnSequence, columnWidths, cycleFacet, cycleMode, defaultLedgerSort, emptyFilters, fillColumnWidths, filterRecords, isDone, isOverdue, knownTags, hasTag, mergeTags, tagKey, ledgerColumnDefaults, ledgerColumnLimits, ledgerColumnOrder, moveItem, nextSort, orderedRows, sortRecords, statuses, priorities, stretchLastColumn } from './ledger-model.js';
+import { blankForm, categoryOf, taskCategories, recordTypes, recordScope, draftWithType, canonicalStatus, changedFields, columnSequence, columnWidths, cycleFacet, cycleMode, defaultLedgerSort, emptyFilters, fillColumnWidths, filterRecords, isDone, isOverdue, knownTags, hasTag, mergeBranchFilters, mergeBranchValues, mergeTags, tagKey, ledgerColumnDefaults, ledgerColumnLimits, ledgerColumnOrder, moveItem, nextSort, orderedRows, sortRecords, statuses, priorities, stretchLastColumn } from './ledger-model.js';
 import TaskContext from './TaskContext.jsx';
 import TaskAssistant from './TaskAssistant.jsx';
 import { RecordDrawer, RecordInspector, RecordImages, RecordText, RecordTextarea, imageTypes, maxImageCount, maxImageSize, stageImage, useRecordPreview } from './LedgerRecord.jsx';
@@ -110,7 +110,7 @@ const statusTone = { '未启动': 'is-idle', '开发中': 'is-run', '测试中':
 const priorityTone = { P0: 'is-p0', P1: 'is-p1', P2: 'is-p2' };
 const pressedMode = mode => mode === 'include' ? 'true' : mode === 'exclude' ? 'mixed' : 'false';
 
-function LedgerMenu({ label, triggerLabel, icon: Icon, count, align = 'start', width = 300, preferredHeight = 148, chevron, inlineValue, triggerClass, panelClass, disabled, children }) {
+function LedgerMenu({ label, triggerLabel, triggerTitle, icon: Icon, count, align = 'start', width = 300, preferredHeight = 148, chevron, inlineValue, triggerClass, panelClass, disabled, children }) {
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState(null);
   const root = useRef(null), trigger = useRef(null), panel = useRef(null);
@@ -165,7 +165,7 @@ function LedgerMenu({ label, triggerLabel, icon: Icon, count, align = 'start', w
     </div>;
   return <div className={inline ? 'ledger-menu ledger-inline-control' : 'ledger-menu'} ref={root}>
     <button type="button" ref={trigger} className={triggerClass || 'ledger-menu-trigger'}
-      disabled={disabled} aria-label={triggerLabel} title={inline ? label : count ? `${count} 项筛选条件` : undefined}
+      disabled={disabled} aria-label={triggerLabel} title={triggerTitle ?? (inline ? label : count ? `${count} 项筛选条件` : undefined)}
       aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={event => {
         if (inline) event.stopPropagation();
         setOpen(value => !value);
@@ -196,11 +196,18 @@ function Pill({ tone, mode, onClick, children }) {
   return <button type="button" className={className} aria-pressed={mode === 'include' ? 'true' : mode === 'exclude' ? 'mixed' : 'false'} onClick={event => { event.stopPropagation(); onClick(); }}>{children}</button>;
 }
 
-function RecordMergeBadge({ row, onLabelChange }) {
-  if (!row.merge_labels?.length) return null;
-  const label = '已合入 · ' + row.merge_labels.join('、');
-  return <LedgerMenu label="合入标签" triggerLabel={label + ' · ' + recordTitle(row)} icon={GitMerge}
-    width={218} preferredHeight={72} inlineValue={label} triggerClass="ledger-merge-badge" panelClass="ledger-merge-menu">
+function RecordMergeMenu({ row, onLabelChange, compact = false }) {
+  const selected = row.merge_labels || [];
+  if (!row.id.startsWith('rec')) return compact ? '—' : null;
+  if (!compact && !selected.length) return null;
+  const label = selected.length ? '已合入 · ' + selected.join('、') : '登记合入分支';
+  const value = compact ? <>
+    <span className="ledger-branch-name">{selected[0] || '—'}</span>
+    {selected.length > 1 && <small>+{selected.length - 1}</small>}
+  </> : label;
+  return <LedgerMenu label="合入标签" triggerLabel={label + ' · ' + recordTitle(row)} triggerTitle={label}
+    icon={compact ? undefined : GitMerge} width={218} preferredHeight={72} inlineValue={value}
+    triggerClass={compact ? 'ledger-branch-trigger' : 'ledger-merge-badge'} panelClass="ledger-merge-menu">
     <MergeLabelOptions row={row} onChange={onLabelChange}/>
   </LedgerMenu>;
 }
@@ -208,8 +215,7 @@ function RecordMergeBadge({ row, onLabelChange }) {
 function RecordStatusMenu({ row, busy, onChange, onLabelChange }) {
   const current = canonicalStatus(row.status) || '未启动';
   if (!row.id.startsWith('rec')) return <Pill tone={statusTone[current]}>{current}</Pill>;
-  return <div className="ledger-row-status">
-    <LedgerMenu label="修改状态" triggerLabel={`修改状态 · ${current} · ${recordTitle(row)}`} width={218}
+  return <LedgerMenu label="修改状态" triggerLabel={`修改状态 · ${current} · ${recordTitle(row)}`} width={218}
       preferredHeight={206} inlineValue={current}
       triggerClass={`ledger-pill ledger-status-trigger ${statusTone[current] || ''}`}
       panelClass="ledger-status-menu" disabled={busy}>
@@ -223,9 +229,7 @@ function RecordStatusMenu({ row, busy, onChange, onLabelChange }) {
         </button>)}
         <MergeLabelOptions row={row} onChange={onLabelChange}/>
       </>}
-    </LedgerMenu>
-    <RecordMergeBadge row={row} onLabelChange={onLabelChange}/>
-  </div>;
+    </LedgerMenu>;
 }
 
 function RecordDueMenu({ row, overdue, busy, onChange }) {
@@ -326,7 +330,7 @@ function ColumnResize({ label, value, minimum, maximum, fallback, onChange }) {
     onPointerCancel={finish} onLostPointerCapture={finish} />;
 }
 
-const columnLabels = { content: '内容', category: '类型', status: '状态', due: '截止时间', priority: '优先级', tags: '标签', created: '创建时间', note: '备注' };
+const columnLabels = { content: '内容', category: '类型', status: '状态', mergeBranches: '合入分支', due: '截止时间', priority: '优先级', tags: '标签', created: '创建时间', note: '备注' };
 const sortableColumns = ['status', 'created', 'due', 'priority', 'category'];
 const rowIndexWidth = 40;
 
@@ -359,20 +363,37 @@ function SortSettings({ rules, onChange }) {
   </section>;
 }
 
-function ColumnLayout({ columns, visibleColumns, hidden, widths, onWidth, onFit, onMove, onReset, onToggle }) {
-  return <details className="ledger-column-layout">
-    <summary><Columns3 size={15}/>列布局</summary>
-    <div className="ledger-column-panel">
-      <header><strong>列顺序</strong><button type="button" onClick={onReset}>恢复默认</button></header>
-      <ol>{columns.map((key, index) => <li key={key}>
-        <label className="ledger-column-toggle"><input type="checkbox" aria-label={`显示${columnLabels[key]}列`} checked={!hidden.includes(key)} disabled={key === 'content'} onChange={() => onToggle(key)}/><span>{columnLabels[key]}</span></label>
-        <input type="number" aria-label={`${columnLabels[key]}列宽像素`} min={ledgerColumnLimits[key][0]} max={ledgerColumnLimits[key][1]} value={widths[key]} disabled={hidden.includes(key) || key === visibleColumns.at(-1)} title={key === visibleColumns.at(-1) ? '末列自动填充剩余空间' : undefined} onChange={e => onWidth(key, Number(e.target.value))}/><small>{hidden.includes(key) ? '隐藏' : key === visibleColumns.at(-1) ? '自动' : 'px'}</small>
-        <button type="button" aria-label={`将${columnLabels[key]}左移`} disabled={index === 0} onClick={() => onMove(key, columns[index - 1], false)}><ArrowUp size={15}/></button>
-        <button type="button" aria-label={`将${columnLabels[key]}右移`} disabled={index === columns.length - 1} onClick={() => onMove(key, columns[index + 1], true)}><ArrowDown size={15}/></button>
-      </li>)}</ol>
-      <button type="button" className="button" onClick={onFit}>适应当前窗口</button><p>拖动或输入像素后保留前面各列宽度，末列自动补齐余量；放不下时表内横向滚动。新末列自动补齐；取消勾选可隐藏字段，飞书数据保留。</p>
-    </div>
-  </details>;
+function ColumnProperties({ columns, visibleColumns, hidden, widths, onWidth, onFit, onMove, onReset, onToggle, onShowAll }) {
+  const [adjusting, setAdjusting] = useState(false);
+  const last = visibleColumns.at(-1);
+  return <div className="ledger-column-panel">
+    <header><strong>显示列</strong>
+      <button type="button" aria-expanded={adjusting} onClick={() => setAdjusting(value => !value)}>
+        {adjusting ? '收起布局' : '调整布局'}
+      </button>
+    </header>
+    <ol>{columns.map((key, index) => <li key={key}>
+      <label className="ledger-column-toggle">
+        <input type="checkbox" aria-label={`显示${columnLabels[key]}列`} checked={!hidden.includes(key)}
+          disabled={key === 'content'} onChange={() => onToggle(key)}/>
+        <span>{columnLabels[key]}</span>
+        {key === 'content' && !adjusting && <small>始终显示</small>}
+      </label>
+      {adjusting && <>
+        <input type="number" aria-label={`${columnLabels[key]}列宽像素`}
+          min={ledgerColumnLimits[key][0]} max={ledgerColumnLimits[key][1]} value={widths[key]}
+          disabled={hidden.includes(key) || key === last}
+          title={key === last ? '末列自动填充剩余空间' : undefined} onChange={e => onWidth(key, Number(e.target.value))}/>
+        <small>{hidden.includes(key) ? '隐藏' : key === last ? '自动' : 'px'}</small>
+        <button type="button" aria-label={`将${columnLabels[key]}左移`} disabled={index === 0} onClick={() => onMove(key, columns[index - 1], false)}><ArrowUp size={14}/></button>
+        <button type="button" aria-label={`将${columnLabels[key]}右移`} disabled={index === columns.length - 1} onClick={() => onMove(key, columns[index + 1], true)}><ArrowDown size={14}/></button>
+      </>}
+    </li>)}</ol>
+    <footer>{adjusting ? <>
+      <button type="button" onClick={onFit}>适应当前窗口</button>
+      <button type="button" onClick={onReset}>恢复默认布局</button>
+    </> : <button type="button" disabled={visibleColumns.length === columns.length} onClick={onShowAll}>显示全部列</button>}</footer>
+  </div>;
 }
 
 export default function LedgerPage({ sinkDone = true, route = {}, projects = [], navigate, rowHeight, setRowHeight, suggestionsAvailable, syncAnchor, onSyncHistory }) {
@@ -806,7 +827,8 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
   const showTagColumn = kind === 'all' ? supportsTags('issue') || supportsTags('task') : supportsTags(kind);
   const supportsCategory = Boolean(data?.category_fields?.task);
   const showCategoryColumn = supportsCategory && kind !== 'issue';
-  const columns = columnOrder.filter(key => !hiddenColumns.includes(key) && (key !== 'category' || showCategoryColumn) && (key !== 'tags' || showTagColumn));
+  const availableColumns = columnOrder.filter(key => (key !== 'category' || showCategoryColumn) && (key !== 'tags' || showTagColumn));
+  const columns = availableColumns.filter(key => !hiddenColumns.includes(key));
   const allowReorder = kind !== 'all' && !recordId;
   const savedOrder = order[kind];
   const manualIds = Array.isArray(savedOrder) ? savedOrder : Array.isArray(savedOrder?.ids) ? savedOrder.ids : [];
@@ -854,11 +876,8 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
   function archiveRow(row) { return submitPatches([row], { archived: !row.archived }); }
 
   const availableWidth = Math.max(0, tableViewport - rowIndexWidth);
-  const mergeStatusSpace = widthMode === 'fill' && columns.includes('status')
-    && visible.some(row => row.merge_labels?.length) ? 252 - ledgerColumnDefaults.status : 0;
   const fittedWidths = widthMode === 'fill'
-    ? fillColumnWidths(availableWidth - mergeStatusSpace, columns) : stretchLastColumn(widths, availableWidth, columns);
-  if (mergeStatusSpace) fittedWidths.status += mergeStatusSpace;
+    ? fillColumnWidths(availableWidth, columns) : stretchLastColumn(widths, availableWidth, columns);
   // 窄窗口保留末列备注的阅读宽度，表格沿用横向滚动。
   if (view === 'list' && rowHeight === 'auto' && columns.at(-1) === 'note') {
     fittedWidths.note = Math.max(ledgerColumnDefaults.note, fittedWidths.note);
@@ -866,10 +885,12 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
   const tableWidth = columns.reduce((sum, key) => sum + fittedWidths[key], rowIndexWidth);
   const counts = {
     status: Object.fromEntries(statuses.map(item => [item, typedRows.filter(row => row.status === item).length])),
+    mergeBranches: Object.fromEntries(mergeBranchFilters.map(value => [value, typedRows.filter(row => mergeBranchValues(row).includes(value)).length])),
     priority: Object.fromEntries(priorities.map(item => [item, typedRows.filter(row => row.priority === item).length])),
     overdue: typedRows.filter(row => isOverdue(row, day)).length,
   };
   const chips = [
+    ...Object.entries(filters.mergeBranches).map(([value, mode]) => ({ key: `merge-${value}`, label: `${mode === 'exclude' ? '排除' : '只看'} ${value === '未登记' ? '未登记分支' : '合入 ' + value}`, clear: () => clearFacet('mergeBranches', value) })),
     ...Object.entries(filters.status).map(([value, mode]) => ({ key: `status-${value}`, label: `${mode === 'exclude' ? '排除' : '只看'} ${value}`, clear: () => clearFacet('status', value) })),
     ...Object.entries(filters.category || {}).map(([value, mode]) => ({ key: `category-${value}`, label: `${mode === 'exclude' ? '排除' : '只看'} ${value}`, clear: () => clearFacet('category', value) })),
     ...Object.entries(filters.priority).map(([value, mode]) => ({ key: `priority-${value}`, label: `${mode === 'exclude' ? '排除' : '只看'} ${value}`, clear: () => clearFacet('priority', value) })),
@@ -967,6 +988,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
         ? <button type="button" className="ledger-empty-value" title="未分类 · 点击筛选" aria-label="筛选未分类" aria-pressed={pressedMode(filters.category?.['未分类'])} onClick={event => { event.stopPropagation(); setFacet('category', '未分类'); }}>—</button>
         : <Pill tone={row.kind === 'issue' ? '' : row.category === '优化' ? 'is-category-opt' : 'is-category-need'} mode={filters.category?.[categoryOf(row)]} onClick={() => setFacet('category', categoryOf(row))}>{categoryOf(row)}</Pill>}</td>;
       case 'status': return <td key={key}><RecordStatusMenu row={row} busy={saving} onChange={quickEdit} onLabelChange={saveMergeLabel}/></td>;
+      case 'mergeBranches': return <td key={key} className="ledger-branch-cell"><RecordMergeMenu row={row} compact onLabelChange={saveMergeLabel}/></td>;
       case 'created': return <td key={key} className="ledger-time" title={row.created_at || undefined}>{shortClock(row.created_at)}</td>;
       case 'due': return <td key={key} className={overdue ? 'ledger-time ledger-due-cell ledger-past' : 'ledger-time ledger-due-cell'}>
         <div className="ledger-due-cell-content"><RecordDueMenu row={row} overdue={overdue} busy={saving} onChange={quickEdit}/>
@@ -1038,6 +1060,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
             <header><strong>筛选记录</strong><button type="button" onClick={clearFilters}>重置</button></header>
             <p>点击选入，再次点击排除。</p>
             <section><h3>状态</h3><FilterOptions values={statuses} modes={filters.status} counts={counts.status} onChange={value => setFacet('status', value)}/></section>
+            <section><h3>合入分支</h3><FilterOptions values={mergeBranchFilters} modes={filters.mergeBranches} counts={counts.mergeBranches} onChange={value => setFacet('mergeBranches', value)}/></section>
             {showCategoryColumn && <section><h3>类型</h3><FilterOptions values={[...taskCategories, '未分类', ...(kind === 'all' ? ['问题'] : [])]} modes={filters.category} counts={Object.fromEntries([...taskCategories, '未分类', '问题'].map(value => [value, typedRows.filter(row => categoryOf(row) === value).length]))} onChange={value => setFacet('category', value)}/></section>}
             <section><h3>优先级</h3><FilterOptions values={priorities} modes={filters.priority} counts={counts.priority} onChange={value => setFacet('priority', value)}/></section>
             {!!tagOptions.length && <section><h3>标签</h3><FilterOptions values={tagOptions} modes={filters.tags} counts={tagCounts} onChange={value => setFacet('tags', value)}/></section>}
@@ -1058,6 +1081,12 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
             </button>
           ))}
         </div>
+        {view === 'list' && <LedgerMenu label="列属性" triggerLabel="列属性" icon={Columns3} align="end" width={304}>
+          <ColumnProperties columns={availableColumns} visibleColumns={columns} hidden={hiddenColumns}
+            widths={{ ...widths, ...fittedWidths }} onWidth={resizeColumn} onMove={moveColumn}
+            onFit={() => setWidthMode('fill')} onReset={resetColumns} onShowAll={() => setHiddenColumns([])}
+            onToggle={key => setHiddenColumns(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])}/>
+        </LedgerMenu>}
         <LedgerMenu label="视图设置" triggerLabel="视图" icon={SlidersHorizontal} align="end" width={340} chevron>{close => <div className="ledger-view-panel">
           <h3>显示方式</h3><div className="ledger-tabs" role="group" aria-label="视图"><button type="button" aria-pressed={view === 'list'} className={view === 'list' ? 'selected' : ''} onClick={() => { chooseView('list'); close(); }}>列表</button><button type="button" aria-pressed={view === 'board'} className={view === 'board' ? 'selected' : ''} onClick={() => { chooseView('board'); close(); }}>看板</button></div>
           {view === 'list' && <>
@@ -1074,7 +1103,6 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
           <h3>列宽</h3><div className="ledger-tabs" role="group" aria-label="表格宽度模式"><button type="button" aria-pressed={widthMode === 'fill'} className={widthMode === 'fill' ? 'selected' : ''} onClick={() => setWidthMode('fill')}>适应窗口</button><button type="button" aria-pressed={widthMode === 'manual'} className={widthMode === 'manual' ? 'selected' : ''} onClick={() => setWidthMode('manual')}>手动列宽</button></div>
           {allowReorder && <label className="ledger-manual-toggle"><input type="checkbox" checked={manualOrder} onChange={() => saveOrder(manualIds.length ? manualIds : sorted.map(row => row.id), !manualOrder)}/>手动调整行序</label>}
           {!manualOrder && view === 'list' && <SortSettings rules={sort} onChange={setSort}/>}
-          <ColumnLayout widths={{ ...widths, ...fittedWidths }} hidden={hiddenColumns} visibleColumns={columns} onToggle={key => setHiddenColumns(current => current.includes(key) ? current.filter(item => item !== key) : [...current, key])} onWidth={resizeColumn} onFit={() => setWidthMode('fill')} columns={columnOrder.filter(key => (key !== 'category' || showCategoryColumn) && (key !== 'tags' || showTagColumn))} onMove={moveColumn} onReset={resetColumns}/>
         </div>}</LedgerMenu>
       </div>
     </div>}
@@ -1091,7 +1119,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
       <header><strong>{status}</strong><em>{visible.filter(row => row.status === status).length}</em></header>
       {visible.filter(row => row.status === status).map(row => <article key={row.id} className={row === inspected ? 'is-inspected' : undefined} draggable={!saving} onDragStart={event => { event.dataTransfer.setData('text/plain', row.id); event.dataTransfer.effectAllowed = 'move'; }} onClick={event => inspect(row, event)}>
         <h3>{recordButton(row)}</h3>{kind === 'all' && <small className="ledger-row-kind">{row.kind === 'task' ? '任务' : '问题'}</small>}
-        {!!row.merge_labels?.length && <div className="ledger-card-tags"><RecordMergeBadge row={row} onLabelChange={saveMergeLabel}/></div>}
+        {!!row.merge_labels?.length && <div className="ledger-card-tags"><RecordMergeMenu row={row} onLabelChange={saveMergeLabel}/></div>}
         {supportsTags(row.kind) && <div className="ledger-card-tags" onClick={event => event.stopPropagation()}>{(row.tags || []).map(tag => <button key={tag} type="button" className={`ledger-pill is-tag ${(filters.tags || {})[tag] ? `is-${(filters.tags || {})[tag]}` : ''}`} onClick={() => setFacet('tags', tag)}>{tag}</button>)}{taggingId === row.id ? <input className="ledger-tag-input" aria-label="新标签" autoFocus value={rowTag} maxLength={16} placeholder="输入标签" onChange={event => setRowTag(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); commitRowTag(row); } if (event.key === 'Escape') { tagCommit.current = true; setTaggingId(null); } }} onBlur={() => commitRowTag(row)} /> : <button type="button" className="ledger-add-tag" onClick={event => beginRowTag(event, row)}>+ 标签</button>}</div>}
         <footer>{showCategoryColumn && <Pill tone={row.category === '优化' ? 'is-category-opt' : 'is-category-need'}>{categoryOf(row)}</Pill>}<Pill tone={priorityTone[row.priority]}>{row.priority}</Pill><span className={isOverdue(row, day) ? 'ledger-past' : ''}>{row.due || '无截止'}</span>{contextButton(row)}</footer>
       </article>)}
@@ -1165,6 +1193,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
           <section><h3>内容</h3><RecordText text={inspected.content}/></section>
           <section><h3>状态与标签</h3><div className="ledger-inspector-status">
             <RecordStatusMenu row={inspected} busy={saving} onChange={quickEdit} onLabelChange={saveMergeLabel}/>
+            <RecordMergeMenu row={inspected} onLabelChange={saveMergeLabel}/>
             {(inspected.tags || []).map(tag => <Pill key={tag} tone="is-tag">{tag}</Pill>)}
           </div></section>
           <section><h3>截止日期</h3><RecordDueMenu row={inspected} overdue={isOverdue(inspected, day)} busy={saving} onChange={quickEdit}/></section>

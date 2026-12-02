@@ -112,6 +112,33 @@ test('已保存列序剔除无效项并补回新列，拖放可插入到目标�
   assert.deepEqual(moveItem(['a', 'b', 'c'], 'c', 'b'), ['a', 'c', 'b']);
 });
 
+test('旧布局把合入分支插在状态之后，已经调整过的新布局保留位置', () => {
+  const old = ['note', 'status', 'priority', 'content', 'category', 'created', 'due', 'tags'];
+  const upgraded = ['note', 'status', 'mergeBranches', 'priority', 'content', 'category', 'created', 'due', 'tags'];
+  assert.deepEqual(columnSequence(old), upgraded);
+  assert.deepEqual(columnSequence(upgraded), upgraded);
+  const moved = moveItem(upgraded, 'mergeBranches', 'note');
+  assert.deepEqual(columnSequence(moved), moved);
+  assert.equal(ledgerColumnOrder[ledgerColumnOrder.indexOf('status') + 1], 'mergeBranches');
+});
+
+test('分支筛选支持多值、排除、未登记的旧记录，并可叠加状态', () => {
+  const items = [
+    { id: 'both', merge_labels: ['master', 'dev'], status: '已完成' },
+    { id: 'release', merge_labels: ['release'], status: '已完成' },
+    { id: 'dev', merge_labels: ['dev'], status: '开发中' },
+    { id: 'empty', merge_labels: [], status: '开发中' },
+    { id: 'legacy', status: '已完成' },
+  ];
+  const ids = (mergeBranches, status = {}) => filterRecords(items, { ...emptyFilters(), mergeBranches, status }, '2026-12-02').map(row => row.id);
+  assert.deepEqual(ids({ master: 'include', release: 'include' }), ['both', 'release']);
+  assert.deepEqual(ids({ dev: 'include', master: 'exclude' }), ['dev']);
+  assert.deepEqual(ids({ 未登记: 'include' }), ['empty', 'legacy']);
+  assert.deepEqual(ids({ release: 'include', 未登记: 'include' }), ['release', 'empty', 'legacy']);
+  assert.deepEqual(ids({ 未登记: 'exclude' }, { 已完成: 'include' }), ['both', 'release']);
+  assert.equal(filterRecords(items, {}, '2026-12-02').length, items.length);
+});
+
 test('主动适配当前窗宽，过窄窗口保留可滚动的列宽', () => {
   const widths = columnWidths();
   const fit = fitColumnWidths(widths, 930);

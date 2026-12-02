@@ -1,5 +1,12 @@
 export const statuses = ['未启动', '开发中', '测试中', '已完成'];
 export const priorities = ['P0', 'P1', 'P2'];
+export const mergeBranches = ['master', 'release', 'dev'];
+export const mergeBranchFilters = [...mergeBranches, '未登记'];
+
+export function mergeBranchValues(row) {
+  return row.merge_labels?.length ? row.merge_labels : ['未登记'];
+}
+
 export const taskCategories = ['需求', '优化'];
 export const recordTypes = ['问题', ...taskCategories];
 export const categoryOf = row => row.kind === 'issue' ? '问题' : row.category || '未分类';
@@ -37,7 +44,7 @@ export function moveItem(ids, from, to, after = false) {
 }
 
 export function emptyFilters() {
-  return { status: {}, priority: {}, category: {}, tags: {}, overdue: null };
+  return { status: {}, priority: {}, category: {}, tags: {}, mergeBranches: {}, overdue: null };
 }
 
 export function cycleMode(mode) {
@@ -68,11 +75,11 @@ function tagMatches(tags, map) {
 }
 
 function facetMatches(value, map) {
+  const values = Array.isArray(value) ? value : [value || ''];
   const includes = Object.keys(map).filter(key => map[key] === 'include');
   const excludes = Object.keys(map).filter(key => map[key] === 'exclude');
-  if (includes.length && !includes.includes(value || '')) return false;
-  if (excludes.includes(value || '')) return false;
-  return true;
+  return !excludes.some(key => values.includes(key))
+    && (!includes.length || includes.some(key => values.includes(key)));
 }
 
 export function filterRecords(rows, filters, today) {
@@ -81,6 +88,7 @@ export function filterRecords(rows, filters, today) {
     if (!facetMatches(row.priority || '', filters.priority || {})) return false;
     if (!facetMatches(categoryOf(row), filters.category || {})) return false;
     if (!tagMatches(row.tags, filters.tags || {})) return false;
+    if (!facetMatches(mergeBranchValues(row), filters.mergeBranches || {})) return false;
     const overdue = isOverdue(row, today);
     if (filters.overdue === 'include' && !overdue) return false;
     if (filters.overdue === 'exclude' && overdue) return false;
@@ -177,13 +185,14 @@ export function knownTags(data) {
   return mergeTags(found);
 }
 
-export const ledgerColumnDefaults = { content: 300, category: 72, status: 84, due: 112, priority: 84, tags: 96, created: 124, note: 156 };
-export const ledgerColumnLimits = { content: [64, 1600], category: [48, 400], tags: [44, 800], status: [44, 400], created: [48, 600], due: [48, 600], priority: [44, 400], note: [48, 1600] };
+export const ledgerColumnDefaults = { content: 300, category: 72, status: 84, mergeBranches: 120, due: 112, priority: 84, tags: 96, created: 124, note: 156 };
+export const ledgerColumnLimits = { content: [64, 1600], category: [48, 400], tags: [44, 800], status: [44, 400], mergeBranches: [64, 480], created: [48, 600], due: [48, 600], priority: [44, 400], note: [48, 1600] };
 export const ledgerColumnOrder = Object.keys(ledgerColumnDefaults);
 
 export function columnSequence(saved) {
   const valid = Array.isArray(saved) ? saved.filter(key => ledgerColumnOrder.includes(key)) : [];
   if (valid.includes('content') && !valid.includes('category')) valid.splice(valid.indexOf('content') + 1, 0, 'category');
+  if (valid.includes('status') && !valid.includes('mergeBranches')) valid.splice(valid.indexOf('status') + 1, 0, 'mergeBranches');
   return [...new Set([...valid, ...ledgerColumnOrder])];
 }
 

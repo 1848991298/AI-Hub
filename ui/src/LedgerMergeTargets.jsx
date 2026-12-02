@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Check } from 'lucide-react';
-
-const labels = ['master', 'release', 'dev'];
+import { mergeBranches } from './ledger-model.js';
 
 export default function MergeLabelOptions({ row, onChange }) {
   const [saving, setSaving] = useState(false);
@@ -24,7 +23,7 @@ export default function MergeLabelOptions({ row, onChange }) {
   return <div className="ledger-merge-options" role="group" aria-label="已合入" aria-busy={saving}>
     <span aria-hidden="true">已合入</span>
     <div className="ledger-merge-chips">
-      {labels.map(label => <button key={label} type="button" aria-pressed={selected.includes(label)}
+      {mergeBranches.map(label => <button key={label} type="button" aria-pressed={selected.includes(label)}
         aria-disabled={saving} onClick={() => toggle(label)}>
         {selected.includes(label) && <Check size={12} aria-hidden="true"/>}
         {label}
