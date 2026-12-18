@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""只读检查或显式迁移现有飞书台账：四状态和可恢复归档，不删除记录。"""
+"""只读检查或显式迁移现有飞书台账：五种状态和可恢复归档，不删除记录。"""
 import argparse
 import copy
 import json
@@ -48,7 +48,7 @@ def configure(root, apply=False, client=None):
     known = set(STATUSES) | set(STATUS_ALIASES)
     for kind, table in tables.items():
         field = field_data(client.invoke(['base', '+field-get', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status']]))
-        if field.get('type') != 'select' or field.get('multiple') or {option.get('name') for option in field.get('options', [])} - known:
+        if field.get('type') != 'select' or field.get('multiple') or field.get('dynamic_options_source') or {option.get('name') for option in field.get('options', [])} - known:
             raise TrackerError('状态字段存在未确认配置，已停止迁移。')
         fields = client.invoke(['base', '+field-list', '--base-token', token, '--table-id', table['id']])['data'].get('fields', [])
         archive = [item for item in fields if item.get('name') == '已归档']
@@ -58,7 +58,9 @@ def configure(root, apply=False, client=None):
         plans.append({'kind': kind, 'table': table, 'status': field, 'archive': archive[0] if archive else None, 'rows': rows,
                       'volatile': [item['id'] for item in fields if item.get('type') in ('updated_at', 'updated_by')],
                       'legacy': sum(choice(row['cells'].get(table['fields']['status'])) in STATUS_ALIASES for row in rows)})
-    report = [{'kind': p['kind'], 'records': len(p['rows']), 'legacy_status_records': p['legacy'], 'needs_archive_field': not bool(p['archive'])} for p in plans]
+    report = [{'kind': p['kind'], 'records': len(p['rows']), 'legacy_status_records': p['legacy'],
+               'missing_statuses': [s for s in STATUSES if s not in {option['name'] for option in p['status'].get('options', [])}],
+               'needs_archive_field': not bool(p['archive'])} for p in plans]
     if not apply:
         return {'applied': False, 'tables': report}
     directory = root / '.local' / 'tracker-workflow-backups' / datetime.now().strftime('%Y%m%d-%H%M%S-%f')
@@ -75,13 +77,13 @@ def configure(root, apply=False, client=None):
         kind, table = plan['kind'], plan['table']
         current = field_data(client.invoke(['base', '+field-get', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status']]))
         options = copy.deepcopy(current.get('options') or [])
-        if {item['name'] for item in options} - known:
-            raise TrackerError('迁移期间状态选项已变化，停止后续操作。')
+        if current != plan['status']:
+            raise TrackerError('迁移期间状态字段已变化，停止后续操作。')
         names = {item['name'] for item in options}
-        colors = {'未启动': 'Gray', '开发中': 'Blue', '测试中': 'Orange', '已完成': 'Green'}
+        colors = {'未启动': 'Gray', '开发中': 'Blue', '测试中': 'Orange', '已完成': 'Green', '已关闭': 'Gray'}
         for status in STATUSES:
             if status not in names:
-                options.append({'name': status, 'hue': colors[status], 'lightness': 'Lighter'})
+                options.append({'name': status, 'hue': colors[status], 'lightness': 'Light' if status == '已关闭' else 'Lighter'})
         # 先添加新选项并保留旧选项，避免旧值在字段更新时被清空。
         if options != current.get('options'):
             client.invoke(['base', '+field-update', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status'], '--json', json.dumps(field_body(current, options), ensure_ascii=False), '--yes'])
@@ -91,6 +93,7 @@ def configure(root, apply=False, client=None):
         archive_id = archive.get('id')
         if not isinstance(archive_id, str) or not archive_id.startswith('fld'):
             raise TrackerError('归档字段未返回有效编号，停止配置写入。')
+        binding_changed = config['tables'][kind]['fields'].get('archived') != archive_id
         config['tables'][kind]['fields']['archived'] = archive_id
         fresh = raw_records(client, token, table['id'])
         updates = {row['id']: {'状态': STATUS_ALIASES[choice(row['cells'].get(table['fields']['status']))]}
@@ -113,15 +116,18 @@ def configure(root, apply=False, client=None):
                 raise TrackerError('迁移期间其他字段发生变化，停止后续收口。')
         current = field_data(client.invoke(['base', '+field-get', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status']]))
         options = current.get('options') or []
-        if {item['name'] for item in options} - known:
+        if {item['name'] for item in options} - known or not set(STATUSES).issubset(item['name'] for item in options):
             raise TrackerError('状态选项已变化，停止后续收口。')
         canonical = [{**next(item for item in options if item['name'] == status)} for status in STATUSES]
-        client.invoke(['base', '+field-update', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status'], '--json', json.dumps(field_body(current, canonical), ensure_ascii=False), '--yes'])
+        if canonical != options:
+            client.invoke(['base', '+field-update', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status'], '--json', json.dumps(field_body(current, canonical), ensure_ascii=False), '--yes'])
         readback = field_data(client.invoke(['base', '+field-get', '--base-token', token, '--table-id', table['id'], '--field-id', table['fields']['status']]))
         if [item['name'] for item in readback.get('options') or []] != list(STATUSES):
-            raise TrackerError('四状态字段读回失败，请核对备份。')
+            raise TrackerError('状态字段读回失败，请核对备份。')
         backup(kind + '-after.json', {'status': readback, 'records': raw_records(client, token, table['id'])})
         # 每张表独立保存已完成的绑定；失败后可安全重跑，不重复建字段。
+        if not binding_changed:
+            continue
         temp = config_path.with_suffix('.json.tmp')
         temp.write_text(json.dumps(config, ensure_ascii=False, indent=2))
         temp.chmod(0o600)

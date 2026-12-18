@@ -10,7 +10,7 @@ test('过期台账、失败商店、映射和本地改动会变成待办', () =>
     allMappings: 24,
     changes: [{ path: 'ui/src/main.jsx' }],
     today,
-    ledger: { issues: [{ due: '2026-10-01', status: '进行中' }], tasks: [{ due: '2026-10-02', status: '已结束' }] },
+    ledger: { issues: [{ due: '2026-10-01', status: '进行中' }], tasks: [{ due: '2026-10-02', status: '已结束' }, { due: '2026-10-01', status: '已关闭' }] },
     market: { collection: { providers: { oppo: { state: 'ready' }, vivo: { state: 'needs_login' }, tencent: { state: 'needs_adapter' }, honor: { state: 'partial' } } } },
   });
   assert.deepEqual(items.map(item => item.id), ['overdue', 'market', 'mappings', 'changes']);

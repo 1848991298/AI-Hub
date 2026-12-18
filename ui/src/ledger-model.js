@@ -1,4 +1,4 @@
-export const statuses = ['未启动', '开发中', '测试中', '已完成'];
+export const statuses = ['未启动', '开发中', '测试中', '已完成', '已关闭'];
 export const priorities = ['P0', 'P1', 'P2'];
 export const mergeBranches = ['master', 'release', 'dev'];
 export const mergeBranchFilters = [...mergeBranches, '未登记'];
@@ -24,11 +24,19 @@ export function draftWithType(draft, type) {
 export const canonicalStatus = status => ({ '进行中': '开发中', '已结束': '已完成' }[status] || status);
 export const isDone = row => canonicalStatus(row.status) === '已完成';
 
+export const isClosed = row => row.status === '已关闭';
+
+export function sortGroup(row, sinkDone) {
+  if (isClosed(row)) return 2;
+  return sinkDone && isDone(row) ? 1 : 0;
+}
+
 export function orderedRows(rows, saved, sinkDone = false) {
   const ids = Array.isArray(saved) ? saved : [];
   const rank = new Map(ids.map((id, index) => [id, index]));
   return [...rows].sort((a, b) => {
-    if (sinkDone && isDone(a) !== isDone(b)) return isDone(a) ? 1 : -1;
+    const group = sortGroup(a, sinkDone) - sortGroup(b, sinkDone);
+    if (group) return group;
     const left = rank.has(a.id) ? rank.get(a.id) : ids.length;
     const right = rank.has(b.id) ? rank.get(b.id) : ids.length;
     if (left !== right) return left - right;
@@ -62,7 +70,7 @@ export function cycleFacet(map, value) {
 }
 
 export function isOverdue(row, today) {
-  return !!(!row.archived && row.due && row.due < today && !isDone(row));
+  return !!(!row.archived && row.due && row.due < today && !isDone(row) && !isClosed(row));
 }
 
 function tagMatches(tags, map) {
@@ -97,7 +105,7 @@ export function filterRecords(rows, filters, today) {
 }
 
 const priorityRank = { P0: 0, P1: 1, P2: 2 };
-const statusRank = { '未启动': 0, '开发中': 1, '测试中': 2, '已完成': 3 };
+const statusRank = Object.fromEntries(statuses.map((name, index) => [name, index]));
 const categoryRank = { '需求': 0, '优化': 1, '问题': 2 };
 export const defaultLedgerSort = [{ key: 'due', dir: 'asc' }];
 
@@ -129,7 +137,8 @@ export function sortRecords(rows, sort, sinkDone = true) {
   const selected = Array.isArray(sort) ? sort : sort ? [sort] : [];
   const rules = selected.length ? selected : defaultLedgerSort;
   return [...rows].sort((a, b) => {
-    if (sinkDone && isDone(a) !== isDone(b)) return isDone(a) ? 1 : -1;
+    const group = sortGroup(a, sinkDone) - sortGroup(b, sinkDone);
+    if (group) return group;
     for (const rule of rules) {
       const difference = compareColumn(a, b, rule);
       if (difference) return difference;

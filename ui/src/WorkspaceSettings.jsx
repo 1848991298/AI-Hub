@@ -122,7 +122,7 @@ function Appearance({ theme, chooseTheme, layout, compact, setCompact, rowHeight
     <SettingGroup title="阅读与列表">
       <SettingRow title="界面字号" description="跟随所选字号调整控件比例"><Choices label="界面字号" value={layout.fontSize} choices={[[13, '13'], [14, '14'], [15, '15']]} onChange={value => layout.update('fontSize', value)}/></SettingRow>
       <SettingRow title="任务表行高" description="随内容时可展开较长的标题和备注"><Choices label="任务表行高" value={rowHeight} choices={[[ 'single', '紧凑'], ['auto', '随内容']]} onChange={setRowHeight}/></SettingRow>
-      <SettingRow title="任务排序" description="已完成的记录排在当前排序底部"><Switch label="已完成沉底" enabled={layout.sinkDone} toggle={() => layout.update('sinkDone', !layout.sinkDone)}/></SettingRow>
+      <SettingRow title="任务排序" description="已关闭始终排在最后。开启后，已完成排在待跟进记录之后。"><Switch label="已完成沉底" enabled={layout.sinkDone} toggle={() => layout.update('sinkDone', !layout.sinkDone)}/></SettingRow>
       <SettingRow title="资源列表紧凑显示"><Switch label="资源列表紧凑显示" enabled={compact} toggle={() => setCompact(!compact)}/></SettingRow>
     </SettingGroup>
     <SettingGroup title="交互">

@@ -308,6 +308,34 @@ class TrackerTests(unittest.TestCase):
         self.assertTrue(restarted.create(body)['duplicate'])
         self.assertEqual(len(self.client.creates), 1)
 
+    def test_close_and_reopen_records_through_queue(self):
+        operations = []
+        for i, kind in enumerate(('issue', 'task')):
+            row = dict(sample('recSameId'), kind=kind, status='测试中', tags=['保留'])
+            self.client.rows[kind] = [row]
+            operations.append({'operation': 'update', 'kind': kind, 'record_id': row['id'],
+                               'client_operation_id': 'abcd123' + str(i), 'base': dict(row), 'patch': {'status': '已关闭'}})
+        self.service.refresh()
+        queued = self.service.enqueue({'operations': operations})['snapshot']
+        for name in ('issues', 'tasks'):
+            self.assertEqual(queued[name][0]['status'], '已关闭')
+            self.assertFalse(queued[name][0]['archived'])
+        self.service.enqueue({**operations[0], 'client_operation_id': 'abcd123f',
+                              'base': queued['issues'][0], 'patch': {'status': '测试中'}})
+        for _ in range(3):
+            self.assertTrue(self.service.process_next())
+        self.assertEqual([change[2] for change in self.client.updates],
+                         [{'状态': '已关闭'}, {'状态': '已关闭'}, {'状态': '测试中'}])
+        result = self.service.snapshot()
+        self.assertEqual(result['issues'][0]['status'], '测试中')
+        self.assertEqual(result['tasks'][0]['status'], '已关闭')
+        self.assertEqual(result['tasks'][0]['tags'], ['保留'])
+        self.assertFalse(result['sync']['jobs'])
+        for kind in ('issue', 'task'):
+            fields = TABLES[kind]['fields']
+            cells = [['已关闭'] if key == 'status' else None for key in fields]
+            self.assertEqual(normalize(kind, list(fields.values()), 'recClosed', cells)['status'], '已关闭')
+
     def test_update_sends_only_changed_field_and_keeps_other_cloud_edits(self):
         self.client.rows['issue'] = [sample()]
         self.service.refresh()

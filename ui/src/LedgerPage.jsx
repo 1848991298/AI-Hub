@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, ClipboardList, Columns3, GitMerge, GripVertical, Filter, ChevronDown, History, SlidersHorizontal, Image as ImageIcon, Plus, Save, Sparkles, Trash2, X } from 'lucide-react';
-import { blankForm, categoryOf, taskCategories, recordTypes, recordScope, draftWithType, canonicalStatus, changedFields, columnSequence, columnWidths, cycleFacet, cycleMode, defaultLedgerSort, emptyFilters, fillColumnWidths, filterRecords, isDone, isOverdue, knownTags, hasTag, mergeBranchFilters, mergeBranchValues, mergeTags, tagKey, ledgerColumnDefaults, ledgerColumnLimits, ledgerColumnOrder, moveItem, nextSort, orderedRows, sortRecords, statuses, priorities, stretchLastColumn } from './ledger-model.js';
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, CircleSlash, ClipboardList, Columns3, GitMerge, GripVertical, Filter, ChevronDown, History, SlidersHorizontal, Image as ImageIcon, Plus, Save, Sparkles, Trash2, X } from 'lucide-react';
+import { blankForm, categoryOf, taskCategories, recordTypes, recordScope, draftWithType, canonicalStatus, changedFields, columnSequence, columnWidths, cycleFacet, cycleMode, defaultLedgerSort, emptyFilters, fillColumnWidths, filterRecords, isClosed, isDone, isOverdue, sortGroup, knownTags, hasTag, mergeBranchFilters, mergeBranchValues, mergeTags, tagKey, ledgerColumnDefaults, ledgerColumnLimits, ledgerColumnOrder, moveItem, nextSort, orderedRows, sortRecords, statuses, priorities, stretchLastColumn } from './ledger-model.js';
 import TaskContext from './TaskContext.jsx';
 import TaskAssistant from './TaskAssistant.jsx';
 import { RecordDrawer, RecordInspector, RecordImages, RecordText, RecordTextarea, imageTypes, maxImageCount, maxImageSize, stageImage, useRecordPreview } from './LedgerRecord.jsx';
@@ -106,7 +106,7 @@ function valuesOf(row) {
   return { content: row.content || '', status: canonicalStatus(row.status) || '未启动', due: row.due || '', priority: row.priority || '', note: row.note || '', tags: row.tags || [], archived: Boolean(row.archived), category: row.category || '' };
 }
 
-const statusTone = { '未启动': 'is-idle', '开发中': 'is-run', '测试中': 'is-test', '已完成': 'is-done' };
+const statusTone = { '未启动': 'is-idle', '开发中': 'is-run', '测试中': 'is-test', '已完成': 'is-done', '已关闭': 'is-closed' };
 const priorityTone = { P0: 'is-p0', P1: 'is-p1', P2: 'is-p2' };
 const pressedMode = mode => mode === 'include' ? 'true' : mode === 'exclude' ? 'mixed' : 'false';
 
@@ -214,9 +214,10 @@ function RecordMergeMenu({ row, onLabelChange, compact = false }) {
 
 function RecordStatusMenu({ row, busy, onChange, onLabelChange }) {
   const current = canonicalStatus(row.status) || '未启动';
-  if (!row.id.startsWith('rec')) return <Pill tone={statusTone[current]}>{current}</Pill>;
+  const label = isClosed(row) ? <><CircleSlash size={12} aria-hidden="true"/>{current}</> : current;
+  if (!row.id.startsWith('rec')) return <Pill tone={statusTone[current]}>{label}</Pill>;
   return <LedgerMenu label="修改状态" triggerLabel={`修改状态 · ${current} · ${recordTitle(row)}`} width={218}
-      preferredHeight={206} inlineValue={current}
+      preferredHeight={238} inlineValue={label}
       triggerClass={`ledger-pill ledger-status-trigger ${statusTone[current] || ''}`}
       panelClass="ledger-status-menu" disabled={busy}>
       {close => <>
@@ -224,7 +225,7 @@ function RecordStatusMenu({ row, busy, onChange, onLabelChange }) {
           close();
           if (value !== current) onChange(row, { status: value });
         }}>
-          <Pill tone={statusTone[value]}>{value}</Pill>
+          <span><Pill tone={statusTone[value]}>{value}</Pill>{value === '已关闭' && <small>不再跟进</small>}</span>
           {value === current && <Check size={14} aria-hidden="true"/>}
         </button>)}
         <MergeLabelOptions row={row} onChange={onLabelChange}/>
@@ -404,6 +405,12 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [closedStatuses, setClosedStatuses] = useState(null);
+  useEffect(() => {
+    if (!closedStatuses) return;
+    const timer = setTimeout(() => setClosedStatuses(null), 8000);
+    return () => clearTimeout(timer);
+  }, [closedStatuses]);
   const [refreshing, setRefreshing] = useState(false);
   const refreshInFlight = useRef(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -660,6 +667,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
       const result = await api('enqueue', { ...operation, ...(draftImages.length ? { image_ids: draftImages.map(image => image.id) } : {}),
         ...(editor.supersedes ? { supersedes: editor.supersedes, confirmed_not_created: editor.confirmed } : {}) });
       acceptSnapshot(result.snapshot); closeEditor(); setMessage('');
+      if (patch?.status) rememberClosed([operation]);
       if (editor.mode === 'create') {
         setFilters(emptyFilters());
         setArchiveMode('active');
@@ -667,6 +675,15 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
       }
     } catch (reason) { setError(reason.message + ' 修改仍保留在表单中。'); }
     finally { setSaving(false); }
+  }
+  function rememberClosed(operations) {
+    const previous = new Map();
+    for (const { kind, record_id, patch, base } of operations) {
+      if (isClosed(patch) && !isClosed(base) && statuses.includes(base.status)) {
+        previous.set(kind + ':' + record_id, base.status);
+      }
+    }
+    setClosedStatuses(previous.size ? previous : null);
   }
   async function submitPatches(rows, change, { preserveSelection = false } = {}) {
     if (saving || !rows.length) return;
@@ -676,6 +693,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
         client_operation_id: requestId(), base: valuesOf(row), patch: typeof change === 'function' ? change(row) : change }));
       const result = await api('enqueue', { operations });
       acceptSnapshot(result.snapshot);
+      if (operations.some(item => item.patch.status)) rememberClosed(operations);
       if (!preserveSelection) setSelected([]);
       setMessage('');
       return true;
@@ -767,7 +785,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
   }
   function rowDrop(event, row) {
     const from = rowDrag.current;
-    if (!allowReorder || !from || from.id === row.id || (sinkDone && from.done !== (isDone(row)))) return null;
+    if (!allowReorder || !from || from.id === row.id || from.group !== sortGroup(row, sinkDone)) return null;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
     const box = event.currentTarget.getBoundingClientRect();
@@ -841,6 +859,8 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
   const visible = filterRecords(scopedRows, filters, day);
   const selectionKey = row => (row.kind || kind) + ':' + row.id;
   const selectable = visible.filter(row => row.id.startsWith('rec'));
+  const undoRows = closedStatuses ? [...allIssues, ...allTasks].filter(row =>
+    closedStatuses.has(selectionKey(row)) && isClosed(row) && !['failed', 'uncertain'].includes(row.sync_state)) : [];
   const inspected = rows.find(row => selectionKey(row) === inspection?.key);
   function closeInspection() {
     const target = inspectionTrigger.current || document.querySelector('.ledger .is-inspected .ledger-row-title') || aiTrigger.current;
@@ -965,7 +985,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
       case 'content': return <td key={key}>
         <div className="ledger-content">
           {allowReorder && manualOrder && <span className="ledger-grip" draggable aria-hidden="true" title="拖动调整行顺序" onClick={event => event.stopPropagation()}
-              onDragStart={event => { rowDrag.current = { id: row.id, done: isDone(row) }; event.dataTransfer.setData('text/plain', row.id); event.dataTransfer.effectAllowed = 'move'; }}
+              onDragStart={event => { rowDrag.current = { id: row.id, group: sortGroup(row, sinkDone) }; event.dataTransfer.setData('text/plain', row.id); event.dataTransfer.effectAllowed = 'move'; }}
               onDragEnd={() => { rowDrag.current = null; setRowTarget(null); }}><GripVertical size={14}/></span>}
 
           {kind === 'all' && !showCategoryColumn && <small className="ledger-row-kind">{categoryOf(row)}</small>}
@@ -987,7 +1007,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
       case 'category': return <td key={key}>{row.kind !== 'issue' && !row.category
         ? <button type="button" className="ledger-empty-value" title="未分类 · 点击筛选" aria-label="筛选未分类" aria-pressed={pressedMode(filters.category?.['未分类'])} onClick={event => { event.stopPropagation(); setFacet('category', '未分类'); }}>—</button>
         : <Pill tone={row.kind === 'issue' ? '' : row.category === '优化' ? 'is-category-opt' : 'is-category-need'} mode={filters.category?.[categoryOf(row)]} onClick={() => setFacet('category', categoryOf(row))}>{categoryOf(row)}</Pill>}</td>;
-      case 'status': return <td key={key}><RecordStatusMenu row={row} busy={saving} onChange={quickEdit} onLabelChange={saveMergeLabel}/></td>;
+      case 'status': return <td key={key} className="ledger-status-cell"><RecordStatusMenu row={row} busy={saving} onChange={quickEdit} onLabelChange={saveMergeLabel}/></td>;
       case 'mergeBranches': return <td key={key} className="ledger-branch-cell"><RecordMergeMenu row={row} compact onLabelChange={saveMergeLabel}/></td>;
       case 'created': return <td key={key} className="ledger-time" title={row.created_at || undefined}>{shortClock(row.created_at)}</td>;
       case 'due': return <td key={key} className={overdue ? 'ledger-time ledger-due-cell ledger-past' : 'ledger-time ledger-due-cell'}>
@@ -1014,7 +1034,12 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
     <header className="ledger-head">
       <div>
         <h1>问题与任务</h1>
-        <p className="ledger-source" title="服务运行期间定期读取飞书">飞书台账 · 本机工作区</p>
+        {undoRows.length > 0 && undoRows.length === closedStatuses.size
+          ? <p className="ledger-source ledger-closed-notice" role="status">已关闭 {undoRows.length} 条
+              <button type="button" disabled={saving} onClick={() => submitPatches(undoRows,
+                row => ({ status: closedStatuses.get(selectionKey(row)) }), { preserveSelection: true })}>撤销</button>
+            </p>
+          : <p className="ledger-source" title="服务运行期间定期读取飞书">飞书台账 · 本机工作区</p>}
       </div>
       <div className="ledger-actions">
         {data?.base_url && <a href={data.base_url} target="_blank" rel="noreferrer">打开飞书表格</a>}
@@ -1115,7 +1140,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
       <button type="button" onClick={() => setSelected([])} aria-label="取消批量选择"><X size={15}/></button>
     </div>}
     <div className={inspected ? 'ledger-workspace has-inspector' : 'ledger-workspace'}>
-    {view === 'board' ? <div className="ledger-board">{statuses.map(status => <section key={status} className="ledger-column" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const id = event.dataTransfer.getData('text/plain'); const row = visible.find(item => item.id === id); if (row) moveStatus(row, status); }}>
+    {view === 'board' ? <div className="ledger-board">{statuses.map(status => <section key={status} className={status === '已关闭' ? 'ledger-column is-closed' : 'ledger-column'} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); const id = event.dataTransfer.getData('text/plain'); const row = visible.find(item => item.id === id); if (row) moveStatus(row, status); }}>
       <header><strong>{status}</strong><em>{visible.filter(row => row.status === status).length}</em></header>
       {visible.filter(row => row.status === status).map(row => <article key={row.id} className={row === inspected ? 'is-inspected' : undefined} draggable={!saving} onDragStart={event => { event.dataTransfer.setData('text/plain', row.id); event.dataTransfer.effectAllowed = 'move'; }} onClick={event => inspect(row, event)}>
         <h3>{recordButton(row)}</h3>{kind === 'all' && <small className="ledger-row-kind">{row.kind === 'task' ? '任务' : '问题'}</small>}
@@ -1152,7 +1177,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
           </th>)}
         </tr></thead>
         <tbody>{visible.map((row, index) => <tr key={`${row.kind}-${row.id}`} onClick={event => inspect(row, event)}
-          className={[row.archived ? 'is-archived' : '', selected.includes(selectionKey(row)) ? 'is-selected' : '', row === inspected ? 'is-inspected' : '', rowTarget?.key === row.id ? (rowTarget.after ? 'drop-after' : 'drop-before') : ''].filter(Boolean).join(' ')}
+          className={[row.archived ? 'is-archived' : '', isClosed(row) ? 'is-closed' : '', selected.includes(selectionKey(row)) ? 'is-selected' : '', row === inspected ? 'is-inspected' : '', rowTarget?.key === row.id ? (rowTarget.after ? 'drop-after' : 'drop-before') : ''].filter(Boolean).join(' ')}
           onDragOver={event => {
             const target = rowDrop(event, row);
             if (target && (rowTarget?.key !== row.id || rowTarget.after !== target.after)) setRowTarget(target);
@@ -1260,7 +1285,7 @@ export default function LedgerPage({ sinkDone = true, route = {}, projects = [],
         {imageSection}
         {editor.carriedImages > 0 && <p className="ledger-caption">上一次保存的 {editor.carriedImages} 张截图会随本次修改继续同步。</p>}
         <div className="ledger-split">
-          <label>状态<span className="ledger-choice" role="radiogroup" aria-label="状态">{statuses.map(item => <button type="button" role="radio" aria-checked={editor.form.status === item} className={editor.form.status === item ? 'selected' : ''} key={item} onClick={() => change('status', item)}>{item}</button>)}</span></label>
+          <label className="ledger-status-field">状态<span className="ledger-choice" role="radiogroup" aria-label="状态">{statuses.map(item => <button type="button" role="radio" aria-checked={editor.form.status === item} className={editor.form.status === item ? 'selected' : ''} key={item} onClick={() => change('status', item)}>{item}</button>)}</span></label>
           <label>优先级<span className="ledger-choice" role="radiogroup" aria-label="优先级"><button type="button" role="radio" aria-checked={!editor.form.priority} className={editor.form.priority ? '' : 'selected'} onClick={() => change('priority', '')}>不设置</button>{priorities.map(item => <button type="button" role="radio" aria-checked={editor.form.priority === item} className={editor.form.priority === item ? 'selected' : ''} key={item} onClick={() => change('priority', item)}>{item}</button>)}</span></label>
           {editor.mode === 'edit' && editor.kind === 'task' && supportsCategory && <div className="ledger-category-editor"><span>类型</span><div className="ledger-choice" role="radiogroup" aria-label="任务类型">{taskCategories.map(value => <button type="button" role="radio" key={value} aria-label={value} aria-checked={editor.form.category === value} className={editor.form.category === value ? 'selected' : ''} onClick={() => change('category', value)}>{value}</button>)}</div>{!editor.form.category && <small>这条历史记录尚未分类，可选择后保存。</small>}</div>}
           <DueDateField key={editor.requestId} value={editor.form.due} onChange={value => change('due', value)}/>

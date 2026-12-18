@@ -147,13 +147,14 @@
 .ledger-card-tags{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .ledger-add-tag,.ledger-tag-input{min-height:24px;padding:0 8px;border:1px dashed var(--border);border-radius:999px;background:transparent;color:var(--text-muted);font:inherit;font-size:12px;font-weight:650}
 .ledger-tag-input{width:7em;border-style:solid;color:var(--text);background:var(--canvas)}
-.ledger-board{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.ledger-board{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;align-items:start}
+.ledger-column,.ledger-column article,.ledger-column h3{min-width:0}
 .ledger-column{display:grid;gap:10px;min-height:220px;padding:12px;border:1px solid var(--border);border-radius:16px;background:var(--surface-subtle)}
 .ledger-column header{display:flex;align-items:center;justify-content:space-between}
 .ledger-column header em{font-style:normal;color:var(--text-faint)}
 .ledger-column article{display:grid;gap:8px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);cursor:grab}
 .ledger-column article h3{margin:0;font-size:15px;line-height:1.45;font-weight:650}
-.ledger-column footer{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--text-muted);font-size:12px}
+.ledger-column footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;color:var(--text-muted);font-size:12px}
 .ledger-tag-editor{grid-column:1 / -1;display:grid;gap:8px;color:var(--text-secondary);font-size:13px;font-weight:650}
 .ledger-category-editor{display:grid;gap:6px;color:var(--text-secondary);font-size:13px;font-weight:650}
 .ledger-category-editor small{font-size:12px;font-weight:400;color:var(--text-muted)}
@@ -277,8 +278,19 @@
 .ledger th:has(.ledger-auto-width) .ledger-th-inner{padding-right:28px}
 .ledger-column-panel input:disabled{color:var(--text-muted);border-style:dashed;cursor:default}
 
-/* 四阶段、可恢复归档与后台同步。 */
-.ledger-board{grid-template-columns:repeat(4,minmax(0,1fr))}
+/* 工作状态与归档相互独立。 */
+.ledger-pill.is-closed{gap:2px;padding-inline:5px;color:var(--text-secondary);background:color-mix(in srgb,var(--text-muted) 14%,var(--surface))}
+.ledger-pill.is-closed>span{display:inline-flex;align-items:center;gap:3px}
+.ledger tr.is-closed:not(:hover):not(.is-selected):not(.is-inspected) td{background:color-mix(in srgb,var(--surface-subtle) 55%,var(--surface))}
+.ledger tr.is-closed td,.ledger .is-closed .ledger-row-title,.ledger tr.is-closed .ledger-quick-due-trigger:not(:hover){color:var(--text-muted)}
+.ledger tr.is-closed .ledger-pill:not(.is-closed):not(:hover):not(.is-include):not(.is-exclude){color:var(--text-muted);background:var(--surface-hover)}
+.ledger .ledger-closed-notice button{margin-left:10px;color:var(--accent);font-weight:600}
+.ledger .ledger-closed-notice button:hover{text-decoration:underline}
+.ledger-status-field{grid-column:1/-1}
+.ledger-status-field .ledger-choice button{padding-inline:3px;white-space:nowrap}
+@media(max-width:530px){.ledger-drawer .ledger-split{grid-template-columns:minmax(0,1fr)}.ledger-status-field .ledger-choice{flex-wrap:wrap}}
+@media(min-width:1101px) and (max-width:1350px){.ledger-board{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1101px){.ledger-workspace.has-inspector .ledger-board{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .ledger-pill.is-test{color:var(--p1);background:var(--p1-bg)}
 .ledger-batch-bar select,.ledger-batch-bar input{min-height:32px;padding:0 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface);color:var(--text-secondary);font:inherit;font-size:var(--text-sm)}
 .ledger-batch-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:43px;padding:5px 12px;border:1px solid var(--accent);border-radius:8px;background:var(--accent-soft,var(--blue-bg));font-size:var(--text-sm)}
@@ -344,6 +356,8 @@
 .ledger-status-menu>button{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:32px;padding:3px 7px;border-radius:6px;color:var(--accent);text-align:left}
 .ledger-status-menu>button:hover,.ledger-status-menu>button:focus-visible{background:var(--surface-subtle)}
 .ledger-status-menu>button:focus-visible{outline-offset:-2px}
+.ledger-status-menu>button small{margin-left:10px;color:var(--text-muted);font-size:11px;font-weight:400}
+.ledger td.ledger-status-cell{padding-inline-end:2px}
 .ledger-branch-cell>.ledger-inline-control,.ledger-card-tags>.ledger-inline-control{max-width:100%;min-width:0}
 .ledger-branch-trigger{display:inline-flex;align-items:center;gap:4px;min-height:26px;min-width:0;max-width:100%;padding:0 4px;border-radius:5px;color:var(--text-secondary);font:inherit;font-size:12px;white-space:nowrap}
 .ledger-branch-trigger>span{display:inline-flex;align-items:center;gap:4px;min-width:0}

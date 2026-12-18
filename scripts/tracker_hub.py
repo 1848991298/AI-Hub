@@ -23,7 +23,8 @@ BASE_TOKEN, BASE_URL, TABLES, CONFIG_ERROR = load_settings(
 )
 INTERVAL = 30
 ZONE = ZoneInfo('Asia/Shanghai')
-STATUSES = ('未启动', '开发中', '测试中', '已完成')
+STATUSES = ('未启动', '开发中', '测试中', '已完成', '已关闭')
+STATUS_ERROR = '状态请选择' + '、'.join(STATUSES) + '。'
 STATUS_ALIASES = {'进行中': '开发中', '已结束': '已完成'}
 PRIORITIES = ('P0', 'P1', 'P2')
 CATEGORIES = ('需求', '优化')
@@ -724,7 +725,7 @@ class TrackerService:
             if key == 'status':
                 value = canonical_status(value)
                 if value not in STATUSES:
-                    raise TrackerError('状态只能是未启动、开发中、测试中或已完成。')
+                    raise TrackerError(STATUS_ERROR)
                 result[key] = value
             elif key == 'category':
                 if kind != 'task' or 'category' not in TABLES[kind]['fields']:
@@ -774,7 +775,7 @@ class TrackerService:
         content = self._content(body.get('content'))
         status = canonical_status(body.get('status') or '未启动')
         if status not in STATUSES:
-            raise TrackerError('状态只能是未启动、开发中、测试中或已完成。')
+            raise TrackerError(STATUS_ERROR)
         priority = self._priority(body.get('priority'))
         due = self._due(body.get('due'))
         note = self._note(body.get('note'))
@@ -927,7 +928,7 @@ class TrackerService:
                 fields['内容'] = self._content(value)
             elif key == 'status':
                 if value not in STATUSES:
-                    raise TrackerError('状态只能是未启动、开发中、测试中或已完成。')
+                    raise TrackerError(STATUS_ERROR)
                 fields['状态'] = value
             elif key == 'priority':
                 priority = self._priority(value)

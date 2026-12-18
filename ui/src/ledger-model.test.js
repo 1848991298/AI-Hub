@@ -243,12 +243,35 @@ test('换列序或隐藏标签后由最后可见列补齐，窗口变化不改�
 });
 
 
-test('四阶段排序与旧状态兼容，测试中仍是未完成', () => {
-  assert.deepEqual(statuses, ['未启动', '开发中', '测试中', '已完成']);
+test('五种状态排序与旧状态兼容，关闭不计入完成', () => {
+  assert.deepEqual(statuses, ['未启动', '开发中', '测试中', '已完成', '已关闭']);
   assert.equal(canonicalStatus('进行中'), '开发中');assert.equal(canonicalStatus('已结束'), '已完成');
-  const data = ['已完成','测试中','未启动','开发中'].map((status,index)=>({id:String(index),status}));
+  const data = ['已关闭','已完成','测试中','未启动','开发中'].map((status,index)=>({id:String(index),status}));
   assert.deepEqual(sortRecords(data,{key:'status',dir:'asc'},false).map(row=>row.status),statuses);
   assert.equal(isDone({status:'测试中'}),false);assert.equal(isDone({status:'已结束'}),true);
+});
+
+test('关闭始终在末尾，组内沿用多列或手动顺序，关闭已完成沉底不影响关闭记录', () => {
+  const items = [
+    { id: 'closed', status: '已关闭', due: '2026-11-01', priority: 'P0' },
+    { id: 'done', status: '已结束', due: '2026-11-02', priority: 'P0' },
+    { id: 'later', status: '已关闭', due: '2026-11-30', priority: 'P0' },
+    { id: 'open', status: '开发中', priority: 'P1' },
+  ];
+  const ids = data => data.map(row => row.id);
+  const rules = [{ key: 'priority', dir: 'asc' }, { key: 'due', dir: 'desc' }];
+  assert.deepEqual(ids(sortRecords(items, rules)), ['open', 'done', 'later', 'closed']);
+  assert.deepEqual(ids(sortRecords(items, rules, false)), ['done', 'open', 'later', 'closed']);
+  assert.deepEqual(ids(sortRecords(items, { key: 'status', dir: 'desc' }, false)).slice(-2), ['closed', 'later']);
+  assert.deepEqual(ids(orderedRows(items, ids(items), true)), ['open', 'done', 'closed', 'later']);
+  assert.deepEqual(ids(orderedRows(items, ids(items), false)), ['done', 'open', 'closed', 'later']);
+  assert.equal(isDone(items[0]), false);
+  assert.equal(isOverdue(items[0], '2026-12-17'), false);
+  const filters = { ...emptyFilters(), status: { '已关闭': 'include' } };
+  assert.deepEqual(ids(filterRecords(items, filters, '2026-12-17')), ['closed', 'later']);
+  const reopened = { ...items[0], status: '测试中' };
+  assert.equal(isOverdue(reopened, '2026-12-17'), true);
+  assert.equal(sortRecords([reopened, ...items.slice(1)], rules)[0].id, 'closed');
 });
 
 test('归档和完成不参与逾期提醒，测试中仍按实际截止日期计算', () => {

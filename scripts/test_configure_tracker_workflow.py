@@ -102,6 +102,24 @@ class WorkflowMigrationTests(unittest.TestCase):
         configure(self.root, apply=True, client=self.client)
         self.assertEqual(sum(args[1] == '+field-create' for args in self.client.calls), creations)
 
+    def test_four_status_tables_only_append_closed_once(self):
+        for table in self.config['tables'].values():
+            field = self.client.fields[table['id']][0]
+            field['options'] = [{'name': name} for name in ('未启动', '开发中', '测试中', '已完成')]
+            self.client.fields[table['id']].append({'id': 'fldArchive', 'name': '已归档', 'type': 'checkbox'})
+            for row in self.client.records[table['id']]:
+                row['cells'][field['id']] = ['已完成']
+        before = copy.deepcopy(self.client.records)
+        check = configure(self.root, client=self.client)
+        self.assertEqual([t['missing_statuses'] for t in check['tables']], [['已关闭'], ['已关闭']])
+        configure(self.root, apply=True, client=self.client)
+        configure(self.root, apply=True, client=self.client)
+        writes = [args[1] for args in self.client.calls if args[1].endswith(('update', 'create'))]
+        self.assertEqual(writes, ['+field-update', '+field-update'])
+        self.assertEqual(self.client.records, before)
+        for fields in self.client.fields.values():
+            self.assertEqual(fields[0]['options'][-1], {'name': '已关闭', 'hue': 'Gray', 'lightness': 'Light'})
+
     def test_unrecognized_field_options_stop_before_writes(self):
         self.client.fields['tblissue'][0]['options'].append({'name': '未确认的新状态'})
         with self.assertRaises(TrackerError):
